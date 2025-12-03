@@ -56,13 +56,13 @@ pub const Location = struct {
     }
 
     /// if name.len > 0 return name, or return offset string
-    pub fn string(self: Self, allocating: io.Writer.Allocating) !void {
-        var w = allocating.writer;
+    pub fn string(self: Self) !void {
+        // var w = allocating.writer;
         if (self.name.len > 0) {
             try self.writer.writeAll(self.name);
         } else {
             // try self.offsetString(&allocating.writer);
-            try self.offsetString(&w);
+            try self.offsetString();
         }
     }
 
@@ -70,8 +70,7 @@ pub const Location = struct {
     pub fn stringAlloc(self: Self, alloc: Allocator) ![]const u8 {
         var list = try std.ArrayList(u8).initCapacity(alloc, 0);
         defer list.deinit(alloc);
-        const allocating = io.Writer.Allocating.init(alloc);
-        try self.string(allocating);
+        try self.string();
         return list.toOwnedSlice(alloc);
     }
 
@@ -86,14 +85,14 @@ pub const Location = struct {
         var list = try std.ArrayList(u8).initCapacity(alloc, 0);
         defer list.deinit(alloc);
 
-        try self.offsetString(list.Writer(alloc));
+        try self.offsetString();
         return list.toOwnedSlice(alloc);
     }
 
     /// eg: +08:00
     pub fn offsetFormatString(self: Self) !void {
         const o = self.offset;
-        try self.fixedName(o, true, self.writer);
+        try self.fixedName(o, true);
     }
 
     /// eg: +08:00
@@ -101,7 +100,7 @@ pub const Location = struct {
         var list = try std.ArrayList(u8).initCapacity(alloc, 0);
         defer list.deinit(alloc);
 
-        try self.offsetFormatString(list.writer(alloc));
+        try self.offsetFormatString();
         return list.toOwnedSlice(alloc);
     }
 
@@ -175,20 +174,20 @@ pub const Time = struct {
     }
 
     pub fn fromMicroTimestamp(t: i64, w: *io.Writer) Time {
-        const loc = Location.utc();
+        const loc = Location.utc(w);
         const ns = @as(i128, @intCast(t)) * time.ns_per_us;
         return init(ns, loc, w);
     }
 
     pub fn fromMilliTimestamp(t: i64, w: *io.Writer) Time {
-        const loc = Location.utc();
+        const loc = Location.utc(w);
         const ns = @as(i128, @intCast(t)) * time.ns_per_ms;
 
         return init(ns, loc, w);
     }
 
     pub fn fromTimestamp(t: i64, w: *io.Writer) Time {
-        const loc = Location.utc();
+        const loc = Location.utc(w);
         const ns = @as(i128, @intCast(t)) * time.ns_per_s;
         return init(ns, loc, w);
     }
@@ -211,7 +210,7 @@ pub const Time = struct {
 
         const ns = @as(i128, @intCast(seconds)) * time.ns_per_s + @as(i128, @intCast(nseconds));
 
-        return fromNanoTimestamp(ns);
+        return fromNanoTimestamp(ns, writer);
     }
 
     pub fn fromDate(years: isize, months: isize, days: isize, loc: Location) Time {
@@ -282,18 +281,19 @@ pub const Time = struct {
         const uv: i128 = @as(i128, @intCast(unix_value)) * time.ns_per_s;
         const ns = @as(i128, @intCast(uv + @as(i128, @intCast(v_nsec))));
 
-        return init(ns, loc);
+        return init(ns, loc, writer);
     }
 
     pub fn now() Time {
         const instant_now = time.Instant.now() catch |e| {
             std.debug.print("error getting system time:{any}\n", .{e});
-            return Time{ .value = 0, .loc = Location{ .offset = 0, .name = "dummy", .writer = writer } };
+            // return Time{ .value = 0, .loc = Location{ .offset = 0, .name = "dummy", .writer = writer } };
+            return Time{ .value = 0, .loc = Location{ .offset = 0, .name = "dummy", .writer = writer }, .writer = writer };
         };
         const ts = instant_now.timestamp.nsec;
 
         // const ts = time.nanoTimestamp();
-        return fromNanoTimestamp(ts);
+        return fromNanoTimestamp(ts, writer);
     }
 
     // =====================
@@ -302,7 +302,7 @@ pub const Time = struct {
         var cp = self;
 
         cp.value = self.value;
-        cp.loc = Location.utc();
+        cp.loc = Location.utc(writer);
         return cp;
     }
 
@@ -1030,8 +1030,13 @@ pub const Time = struct {
     }
 
     /// format datetime to output string
-    pub fn format(self: Self, comptime fmt: string, options: std.fmt.FormatOptions, w: *io.Writer) !void {
-        _ = options;
+    pub fn format(
+        self: Self,
+        comptime fmt: string,
+        // options: std.fmt.FormatOptions,
+        w: *io.Writer,
+    ) !void {
+        // _ = options;
 
         if (fmt.len == 0) {
             @compileError("DateTime: format string can't be empty");
@@ -1125,13 +1130,13 @@ pub const Time = struct {
                     .SSSSSSSSS => try writer.print("{d:0>9}", .{ns}),
 
                     .z => {
-                        try tz.string(writer);
+                        try tz.string();
                     },
                     .Z => {
-                        try tz.offsetFormatString(writer);
+                        try tz.offsetFormatString();
                     },
                     .ZZ => {
-                        try tz.offsetString(writer);
+                        try tz.offsetString();
                     },
 
                     .x => try writer.print("{}", .{self.milliTimestamp()}),
@@ -1147,8 +1152,8 @@ pub const Time = struct {
     pub fn formatAlloc(self: Self, alloc: Allocator, comptime fmt: string) !string {
         var list = try std.ArrayList(u8).initCapacity(alloc, 0);
         defer list.deinit(alloc);
-
-        try self.format(fmt, .{}, list.writer(alloc));
+        // TODO: write the data in allocator to writer
+        try self.format(fmt, self.writer);
         return list.toOwnedSlice(alloc);
     }
 };
@@ -1630,19 +1635,19 @@ pub const Duration = struct {
 
             const d = self.value - m.value + r.value;
             if (d < self.value) {
-                return init(d);
+                return init(d, self.writer);
             }
 
             return MinDuration;
         }
 
         if (r.lessThanHalf(m)) {
-            return init(self.value - r.value);
+            return init(self.value - r.value, writer);
         }
 
         const d = self.value + m.value - r.value;
         if (d > self.value) {
-            return init(d);
+            return init(d, self.writer);
         }
 
         return MaxDuration;
@@ -1825,9 +1830,9 @@ fn absDate(abs: u64, full: bool) DateDetail {
     return details;
 }
 
-fn writeOrdinal(writer: anytype, num: u16) !void {
-    try writer.print("{}", .{num});
-    try writer.writeAll(switch (num) {
+fn writeOrdinal(w: *io.Writer, num: u16) !void {
+    try w.print("{}", .{num});
+    try w.writeAll(switch (num) {
         1 => "st",
         2 => "nd",
         3 => "rd",
@@ -1835,8 +1840,8 @@ fn writeOrdinal(writer: anytype, num: u16) !void {
     });
 }
 
-fn writeLongName(writer: anytype, index: u16, names: []const string) !void {
-    try writer.writeAll(names[index]);
+fn writeLongName(w: *io.Writer, index: u16, names: []const string) !void {
+    try w.writeAll(names[index]);
 }
 
 const Number = struct {
@@ -2117,7 +2122,9 @@ test "now" {
     // std.debug.print("{d}", .{now().milliTimestamp()});
 
     const time_0 = now().milliTimestamp();
-    std.Thread.sleep(time.ns_per_ms);
+    // std.Thread.sleep(time.ns_per_ms);
+    var i: usize = 0;
+    while (i < 20) : (i += 1) {}
     const time_1 = now().milliTimestamp();
     const interval = time_1 - time_0;
 
@@ -2406,7 +2413,7 @@ test "add" {
 
     try expectFmt(time_0, "YYYY-MM-DD hh:mm:ss A z", "2023-08-13 06:23:27 AM +0800");
 
-    time_0 = time_0.add(Duration.init(5 * Duration.Second.value));
+    time_0 = time_0.add(Duration.init(5 * Duration.Second.value, writer));
     try expectFmt(time_0, "YYYY-MM-DD hh:mm:ss A z", "2023-08-13 06:23:32 AM +0800");
 }
 
@@ -2562,8 +2569,8 @@ test "Location fixed name" {
     defer alloc.free(loc_fu0_str);
     try testing.expectFmt("+0000", "{s}", .{loc_fu0_str});
 
-    const loc_22 = Location.fixed(22 * 60);
-    const loc_fu22 = Location.fixed(-22 * 60);
+    const loc_22 = Location.fixed(22 * 60, writer);
+    const loc_fu22 = Location.fixed(-22 * 60, writer);
 
     const loc_22_str = try loc_22.stringAlloc(alloc);
     defer alloc.free(loc_22_str);
@@ -2573,13 +2580,13 @@ test "Location fixed name" {
     defer alloc.free(loc_fu22_str);
     try testing.expectFmt("-2200", "{s}", .{loc_fu22_str});
 
-    const loc_utc = Location.utc();
+    const loc_utc = Location.utc(writer);
 
     const loc_utc_str = try loc_utc.stringAlloc(alloc);
     defer alloc.free(loc_utc_str);
     try testing.expectFmt("UTC", "{s}", .{loc_utc_str});
 
-    const loc_utc1 = Location.create(481, "UTC1");
+    const loc_utc1 = Location.create(481, "UTC1", writer);
     const loc_utc1_str = try loc_utc1.stringAlloc(alloc);
     defer alloc.free(loc_utc1_str);
     try testing.expectFmt("UTC1", "{s}", .{loc_utc1_str});
@@ -2831,7 +2838,7 @@ test "time parse and setLoc" {
 
     // ============
 
-    const time_10 = Time.fromTimestamp(ii_1).setLoc(MST);
+    const time_10 = Time.fromTimestamp(ii_1, writer).setLoc(MST);
     try expectFmt(time_10, "YYYY-Mo-Do hh:m:s a z", "2023-8th-12th 03:23:27 pm MST");
 
     const dd_10 = try Time.parse("YYYY-Mo-Do hh:m:s a z", "2023-8th-12th 03:23:27 pm MST");
@@ -2839,7 +2846,7 @@ test "time parse and setLoc" {
 
     // ============
 
-    const time_11 = Time.fromTimestamp(ii_1).setLoc(MST);
+    const time_11 = Time.fromTimestamp(ii_1, writer).setLoc(MST);
     try expectFmt(time_11, "Y-Mo-Do hh:m:s a z", "12023-8th-12th 03:23:27 pm MST");
 
     const dd_11 = try Time.parse("Y-Mo-Do hh:m:s a z", "12023-8th-12th 03:23:27 pm MST");
@@ -2847,7 +2854,7 @@ test "time parse and setLoc" {
 
     // ============
 
-    const time_12 = Time.fromTimestamp(ii_1).setLoc(MST);
+    const time_12 = Time.fromTimestamp(ii_1, writer).setLoc(MST);
     try expectFmt(time_12, "YYYY-MMM-Do hh:m:s a z", "2023-Aug-12th 03:23:27 pm MST");
 
     const dd_12 = try Time.parse("YYYY-MMM-Do hh:m:s a z", "2023-Aug-12th 03:23:27 pm MST");
@@ -2855,7 +2862,7 @@ test "time parse and setLoc" {
 
     // ============
 
-    const time_13 = Time.fromTimestamp(ii_1).setLoc(MST);
+    const time_13 = Time.fromTimestamp(ii_1, writer).setLoc(MST);
     try expectFmt(time_13, "YYYY-MMMM-Do hh:m:s a z", "2023-August-12th 03:23:27 pm MST");
 
     const dd_13 = try Time.parse("YYYY-MMMM-Do hh:m:s a z", "2023-August-12th 03:23:27 pm MST");
@@ -2863,7 +2870,7 @@ test "time parse and setLoc" {
 
     // ============
 
-    const time_2_1 = Time.fromTimestamp(ii_1).setLoc(Location.fixed(480));
+    const time_2_1 = Time.fromTimestamp(ii_1, writer).setLoc(Location.fixed(480, writer));
     try expectFmt(time_2_1, "YYYY-MM-DD HH:mm:ss Z", "2023-08-13 06:23:27 +08:00");
 
     const dd_2_1 = try Time.parse("YYYY-MM-DD HH:mm:ss Z", "2023-08-13 06:23:27 +08:00");
@@ -2871,7 +2878,7 @@ test "time parse and setLoc" {
 
     // ============
 
-    const time_2_2 = Time.fromTimestamp(ii_1).setLoc(Location.fixed(-480));
+    const time_2_2 = Time.fromTimestamp(ii_1, writer).setLoc(Location.fixed(-480, writer));
     try expectFmt(time_2_2, "YYYY-MM-DD HH:mm:ss Z", "2023-08-12 14:23:27 -08:00");
 
     const dd_2_2 = try Time.parse("YYYY-MM-DD HH:mm:ss Z", "2023-08-12 14:23:27 -08:00");
@@ -2879,7 +2886,7 @@ test "time parse and setLoc" {
 
     // ============
 
-    const time_2_3 = Time.fromTimestamp(ii_1).setLoc(Location.fixed(210));
+    const time_2_3 = Time.fromTimestamp(ii_1, writer).setLoc(Location.fixed(210, writer));
     try expectFmt(time_2_3, "YYYY-MM-DD HH:mm:ss Z", "2023-08-13 01:53:27 +03:30");
 
     const dd_2_3 = try Time.parse("YYYY-MM-DD HH:mm:ss Z", "2023-08-13 01:53:27 +03:30");
@@ -2887,7 +2894,7 @@ test "time parse and setLoc" {
 
     // ============
 
-    const time_3_1 = Time.fromTimestamp(ii_1).setLoc(Location.fixed(480));
+    const time_3_1 = Time.fromTimestamp(ii_1, writer).setLoc(Location.fixed(480, writer));
     try expectFmt(time_3_1, "YYYY-MM-DD HH:mm:ss ZZ", "2023-08-13 06:23:27 +0800");
 
     const dd_3_1 = try Time.parse("YYYY-MM-DD HH:mm:ss ZZ", "2023-08-13 06:23:27 +0800");
@@ -2895,7 +2902,7 @@ test "time parse and setLoc" {
 
     // ============
 
-    const time_3_2 = Time.fromTimestamp(ii_1).setLoc(Location.fixed(-480));
+    const time_3_2 = Time.fromTimestamp(ii_1, writer).setLoc(Location.fixed(-480, writer));
     try expectFmt(time_3_2, "YYYY-MM-DD HH:mm:ss ZZ", "2023-08-12 14:23:27 -0800");
 
     const dd_3_2 = try Time.parse("YYYY-MM-DD HH:mm:ss ZZ", "2023-08-12 14:23:27 -0800");
@@ -2903,7 +2910,7 @@ test "time parse and setLoc" {
 
     // ============
 
-    const time_3_3 = Time.fromTimestamp(ii_1).setLoc(Location.fixed(210));
+    const time_3_3 = Time.fromTimestamp(ii_1, writer).setLoc(Location.fixed(210, writer));
     try expectFmt(time_3_3, "YYYY-MM-DD HH:mm:ss ZZ", "2023-08-13 01:53:27 +0330");
 
     const dd_3_3 = try Time.parse("YYYY-MM-DD HH:mm:ss ZZ", "2023-08-13 01:53:27 +0330");
@@ -2911,7 +2918,7 @@ test "time parse and setLoc" {
 
     // ============
 
-    const time_3_5 = Time.fromTimestamp(20000000000).utc();
+    const time_3_5 = Time.fromTimestamp(20000000000, writer).utc();
     try expectFmt(time_3_5, "YYYY-MM-DD HH:mm:ss ZZ", "2603-10-11 11:33:20 +0000");
 
     // ============
@@ -3022,7 +3029,7 @@ test "Location parse" {
     defer alloc.free(os1);
     try testing.expectFmt("+08:00", "{s}", .{os1});
 
-    const t_2 = try Location.parse(val_2);
+    const t_2 = try Location.parse(val_2, writer);
     try testing.expectFmt("-34200", "{d}", .{t_2.offset});
 
     const loc2 = try t_2.stringAlloc(alloc);

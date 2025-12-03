@@ -1,6 +1,7 @@
 # zig #
 ######################
 zig-cache
+.zig-cache
 zig-out
 
 # 编译文件 #
